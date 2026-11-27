@@ -1,0 +1,9 @@
+{
+  "name": "Allora AI Workspace",
+  "short_name": "Allora",
+  "description": "A personal AI workspace concept",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f3f0",
+  "theme_color": "#f4f3f0"
+}
