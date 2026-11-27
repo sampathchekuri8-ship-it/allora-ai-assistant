@@ -22,6 +22,8 @@ API documentation is available at `http://127.0.0.1:8000/docs` while the backend
 
 `render.yaml` describes a single Render web service that serves both the front end and API from one HTTPS origin. Connect the repository to Render to create the service. Before the hosted chat can answer, configure an available provider in the Render environment settings; Ollama on your own computer is not reachable by a cloud service. Hosted model and image calls may have provider costs. Add email authentication and a database before giving the public URL to other users.
 
+Vercel can also detect the root `main.py` FastAPI entry point and root `requirements.txt`. The static client is mounted from `frontend/` and shares the same origin as the API.
+
 ## Current limits
 
 This is a local educational prototype, not a production service or native iOS/Android store application. Email onboarding is a device-local preview and does not create or verify accounts. Conversations are saved in local browser storage and are not synced across devices. There is no multi-user account database, streaming output, voice, code execution sandbox, generated document export, or deployed hosting yet.
