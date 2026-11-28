@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import os
@@ -72,7 +73,7 @@ def provider_name(requested: str) -> str:
 async def search_web(query: str) -> list[dict[str, str]]:
     try:
         from ddgs import DDGS
-        return await __import__("asyncio").to_thread(lambda: [
+        return await asyncio.to_thread(lambda: [
             {"title": str(row.get("title", "")), "url": str(row.get("href", "")), "snippet": str(row.get("body", ""))}
             for row in DDGS().text(query, max_results=5)
         ])
@@ -138,10 +139,25 @@ async def call_gemini(messages: list[dict[str, str]]) -> str:
     }
     try:
         async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(url, headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", ""), "Content-Type": "application/json"}, json=payload)
+            response = None
+            for attempt in range(3):
+                response = await client.post(url, headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", ""), "Content-Type": "application/json"}, json=payload)
+                if response.status_code not in {500, 502, 503, 504} or attempt == 2:
+                    break
+                await asyncio.sleep(0.75 * (attempt + 1))
             if response.is_error:
-                message = "Gemini free-tier quota may be exhausted." if response.status_code == 429 else "Check that the Gemini model and API key are available to this project."
-                raise HTTPException(status_code=502, detail=f"Gemini returned HTTP {response.status_code}. {message}")
+                status = response.status_code
+                if status == 429:
+                    message = "Gemini's usage limit was reached. Please wait a bit or choose another provider."
+                elif status in {500, 502, 503, 504}:
+                    message = "Google Gemini is temporarily unavailable. Please try again shortly or choose another provider."
+                elif status in {401, 403}:
+                    message = "Check that the Gemini API key is valid and has access to this model."
+                elif status == 404:
+                    message = "The configured Gemini model was not found. Check GEMINI_MODEL in the backend settings."
+                else:
+                    message = "Check the Gemini model settings and API key permissions."
+                raise HTTPException(status_code=502, detail=f"Gemini returned HTTP {status}. {message}")
             result = response.json()
             parts = result.get("candidates", [{}])[0].get("content", {}).get("parts", [])
             answer = "\n".join(part.get("text", "") for part in parts if part.get("text"))
@@ -188,7 +204,7 @@ async def chat(body: ChatRequest):
         query = next((item.content for item in reversed(body.messages) if item.role == "user"), "")
         sources = await search_web(query)
         if sources:
-            references = "\n\nLive web search results (cite the provided title and URL when useful):\n" + "\n".join(f"- {s['title']} — {s['snippet']} ({s['url']})" for s in sources)
+            references = "\n\nLive web search results (cite the provided title and URL when useful):\n" + "\n".join(f"- {s['title']} â€” {s['snippet']} ({s['url']})" for s in sources)
             turns[-1]["content"] += references
     response = await {"ollama": call_ollama, "openai": call_openai, "anthropic": call_anthropic, "gemini": call_gemini}[selected](turns)
     return {"answer": response, "provider": selected, "sources": sources}
@@ -249,4 +265,5 @@ async def generate_image(body: ImageRequest):
 # Serve the web client from the same host in deployments. Keep the static root
 # separate from backend/ so secrets and Python sources can never be downloaded.
 app.mount("/", StaticFiles(directory=Path(__file__).resolve().parent.parent / "frontend", html=True), name="frontend")
+
 
