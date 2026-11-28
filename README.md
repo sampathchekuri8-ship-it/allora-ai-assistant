@@ -24,6 +24,16 @@ API documentation is available at `http://127.0.0.1:8000/docs` while the backend
 
 Vercel can also detect the root `main.py` FastAPI entry point and root `requirements.txt`. The static client is mounted from `frontend/` and shares the same origin as the API.
 
+## Enable hosted Gemini
+
+The hosted app cannot connect to Ollama running on a user's laptop. To enable hosted chat without putting a key in the public source:
+
+1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/app/apikey).
+2. In Vercel, open the Allora project, then **Settings → Environment Variables**. Add `GEMINI_API_KEY` with the key value for Production (and Preview if needed).
+3. Redeploy the project. When the key is present, Allora can use Gemini as the default hosted provider. The model is configurable with `GEMINI_MODEL` (default `gemini-3.8-flash`).
+
+Google's Gemini free tier has rate limits and is not unlimited. Google states that free-tier content may be used to improve its products, so do not send passwords, bank details, or other sensitive information. See the [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing) for current limits and terms.
+
 ## Current limits
 
 This is a local educational prototype, not a production service or native iOS/Android store application. Email onboarding is a device-local preview and does not create or verify accounts. Conversations are saved in local browser storage and are not synced across devices. There is no multi-user account database, streaming output, voice, code execution sandbox, generated document export, or deployed hosting yet.
