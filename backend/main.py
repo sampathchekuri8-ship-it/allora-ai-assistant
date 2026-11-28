@@ -113,7 +113,25 @@ async def call_anthropic(messages: list[dict[str, str]]) -> str:
 @app.get("/api/health")
 async def health():
     selected = os.getenv("ALLORA_PROVIDER", "ollama").lower()
-    return {"status": "ok", "default_provider": selected, "providers": {"ollama": True, "openai": bool(os.getenv("OPENAI_API_KEY")), "anthropic": bool(os.getenv("ANTHROPIC_API_KEY"))}, "web_search": True, "image_generation": bool(os.getenv("OPENAI_API_KEY"))}
+    ollama_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/tags"
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            ollama_available = (await client.get(ollama_url)).is_success
+    except httpx.HTTPError:
+        ollama_available = False
+    providers = {
+        "ollama": ollama_available,
+        "openai": bool(os.getenv("OPENAI_API_KEY")),
+        "anthropic": bool(os.getenv("ANTHROPIC_API_KEY")),
+    }
+    return {
+        "status": "ok",
+        "default_provider": selected,
+        "providers": providers,
+        "any_provider": any(providers.values()),
+        "web_search": True,
+        "image_generation": bool(os.getenv("OPENAI_API_KEY")),
+    }
 
 
 @app.post("/api/chat")
