@@ -31,7 +31,7 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=30)
-    provider: Literal["default", "ollama", "openai", "anthropic"] = "default"
+    provider: Literal["default", "ollama", "openai", "anthropic", "gemini"] = "default"
     web_search: bool = False
 
 
@@ -40,18 +40,32 @@ class ImageRequest(BaseModel):
     size: Literal["1024x1024", "1536x1024", "1024x1536"] = "1024x1024"
 
 
+def default_provider_name() -> str:
+    selected = os.getenv("ALLORA_PROVIDER", "").strip().lower()
+    if selected:
+        return selected
+    for provider, key in (("gemini", "GEMINI_API_KEY"), ("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")):
+        if os.getenv(key):
+            return provider
+    return "ollama"
+
+
 def provider_name(requested: str) -> str:
-    selected = os.getenv("ALLORA_PROVIDER", "ollama").lower() if requested == "default" else requested
+    selected = default_provider_name() if requested == "default" else requested
     if selected == "ollama":
         return selected
     if selected == "openai" and os.getenv("OPENAI_API_KEY"):
         return selected
     if selected == "anthropic" and os.getenv("ANTHROPIC_API_KEY"):
         return selected
+    if selected == "gemini" and os.getenv("GEMINI_API_KEY"):
+        return selected
     if selected == "openai":
         raise HTTPException(status_code=503, detail="OpenAI is selected but OPENAI_API_KEY is not configured in backend/.env.")
     if selected == "anthropic":
         raise HTTPException(status_code=503, detail="Claude is selected but ANTHROPIC_API_KEY is not configured in backend/.env.")
+    if selected == "gemini":
+        raise HTTPException(status_code=503, detail="Gemini is selected but GEMINI_API_KEY is not configured in the backend environment.")
     raise HTTPException(status_code=400, detail="Unsupported provider.")
 
 
@@ -110,9 +124,39 @@ async def call_anthropic(messages: list[dict[str, str]]) -> str:
         raise HTTPException(status_code=502, detail=f"Anthropic request failed: {type(exc).__name__}.") from exc
 
 
+async def call_gemini(messages: list[dict[str, str]]) -> str:
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    contents = [
+        {"role": "model" if item["role"] == "assistant" else "user", "parts": [{"text": item["content"]}]}
+        for item in messages
+    ]
+    payload = {
+        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": contents,
+        "generationConfig": {"maxOutputTokens": 2048},
+    }
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            response = await client.post(url, headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", ""), "Content-Type": "application/json"}, json=payload)
+            if response.is_error:
+                message = "Gemini free-tier quota may be exhausted." if response.status_code == 429 else "Check that the Gemini model and API key are available to this project."
+                raise HTTPException(status_code=502, detail=f"Gemini returned HTTP {response.status_code}. {message}")
+            result = response.json()
+            parts = result.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            answer = "\n".join(part.get("text", "") for part in parts if part.get("text"))
+            if not answer:
+                raise HTTPException(status_code=502, detail="Gemini returned no text. Try rephrasing your message.")
+            return answer
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, KeyError, ValueError, IndexError) as exc:
+        raise HTTPException(status_code=502, detail=f"Gemini request failed: {type(exc).__name__}.") from exc
+
+
 @app.get("/api/health")
 async def health():
-    selected = os.getenv("ALLORA_PROVIDER", "ollama").lower()
+    selected = default_provider_name()
     ollama_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/tags"
     try:
         async with httpx.AsyncClient(timeout=1.5) as client:
@@ -123,6 +167,7 @@ async def health():
         "ollama": ollama_available,
         "openai": bool(os.getenv("OPENAI_API_KEY")),
         "anthropic": bool(os.getenv("ANTHROPIC_API_KEY")),
+        "gemini": bool(os.getenv("GEMINI_API_KEY")),
     }
     return {
         "status": "ok",
@@ -145,7 +190,7 @@ async def chat(body: ChatRequest):
         if sources:
             references = "\n\nLive web search results (cite the provided title and URL when useful):\n" + "\n".join(f"- {s['title']} — {s['snippet']} ({s['url']})" for s in sources)
             turns[-1]["content"] += references
-    response = await {"ollama": call_ollama, "openai": call_openai, "anthropic": call_anthropic}[selected](turns)
+    response = await {"ollama": call_ollama, "openai": call_openai, "anthropic": call_anthropic, "gemini": call_gemini}[selected](turns)
     return {"answer": response, "provider": selected, "sources": sources}
 
 
